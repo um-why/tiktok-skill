@@ -310,4 +310,5 @@ Skill 在「CLI 契约、失败即停、stdout 信封、路由表」上已经比
 | 2026-11-04 | — | 提升为项目根目录 `todo.md`（合并跟踪清单；`docs/archive/` 改为指向本文件） |
 | 2026-11-04 | — | P-02 落地（对齐 douyin-search-claw）：`PLAN_LIMIT` + 文档双上限；版本 1.1.1 |
 | 2026-11-04 | — | P-05：移除 SKILL/readme 中微信手机号，仅保留官网；不升版本 |
+| 2026-11-23 | — | frontmatter：删 keywords/category，精简 tags；版本 1.1.4 |
 | 2026-11-14 | — | P1-10 方向 A：faq + 双壳例；版本 1.1.3 |
