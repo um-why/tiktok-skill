@@ -1,8 +1,12 @@
 /**
  * 后端数字 errcode → Skill 稳定 error_code（封闭枚举，不把裸数字透出给信封）。
- * 顺序：包月文案 → 余额（搜索 16 / 作品·评论 15 / 文案）→ 裸 14 作 PLAN_LIMIT → 频控 → 日限
- * → 鉴权态（410 停用 / 405 未开通 / 77 过期）→ 未知码兜底 API_ERROR。
+ * 顺序：包月文案 → 余额（搜索 16 / 作品·评论 15 / 文案）→ 搜索 region 15
+ * → 频控 → 日限 → 鉴权态（410 停用 / 405 未开通 / 77 过期）
+ * → errcode 12 按 errmsg 拆分 → 解析失败 13
+ * → 裸 14 作 API_ERROR（作品/评论结果解析失败也可能回 14，不得当 PLAN_LIMIT）
+ * → 未知码兜底 API_ERROR。
  * 搜索 Create：余额官方码 16；查价失败走 Gate 的 1（可重试），不用 15。
+ * 搜索非法 region 也是 15，须靠 apiKind + 文案与作品/评论余额拆开。
  * 搜索频控误用 1（与「处理中」同码），靠 RATE_RE；搜索的 2 是插入失败（可重试）。
  * 注意：业务 errcode 410 = TOKEN 状态异常，不是「接口下线 / 任务过期」。
  */
@@ -25,6 +29,12 @@ const FEATURE_CLOSED_MSG =
   "当前 TOKEN 未开通该接口权限，请到 www.guaikei.com 开通对应能力后重试";
 const TOKEN_EXPIRED_MSG =
   "TOKEN 已过期，请通过 www.guaikei.com 延期后重试";
+
+const TASK_FAILED_MSG =
+  "任务失败或开放窗已过。不要用同一 --id 续查；确认参数后如需再取数，须用户同意后重新创建任务";
+const TASK_ID_BAD_RE = /任务id错误/;
+const MISSING_PARAM_RE = /请提供/;
+const TASK_FAILED_RE = /获取失败/;
 
 /**
  * @param {number} errcode
@@ -67,10 +77,6 @@ function mapBackendApiError(errcode, errmsg, apiKind) {
         "TOKEN 余额可能不足，请通过 www.guaikei.com 充值后重试",
       true,
     );
-  }
-
-  if (errcode === 14) {
-    return new ApiError("PLAN_LIMIT", msg || PLAN_LIMIT_FALLBACK, true);
   }
 
   // 作品/评论频控官方码 2；搜索频控为 1 + 文案（搜索的 2 是插入失败，勿当频控）
@@ -117,9 +123,40 @@ function mapBackendApiError(errcode, errmsg, apiKind) {
     return e;
   }
 
-  // 查询未完成：errcode 1。保留 code "1"，轮询把它当成处理中，次数用尽再变成 TIMEOUT
+  // 查询未完成：errcode 1。保留内部 code "1" 给 classifyPollError；
+  // Create 走 requestApi/withRetry，重试耗尽后由信封出口收成 API_ERROR，不透出裸数字。
   if (errcode === 1) {
     return new ApiError("1", msg || "处理中, 请稍后", false);
+  }
+
+  // errcode 12 多义：缺参 / 坏 id / 开放窗到期或任务失败。必须结合 errmsg，禁止凡 12 即 TASK_FAILED
+  if (errcode === 12) {
+    if (TASK_ID_BAD_RE.test(msg) || MISSING_PARAM_RE.test(msg)) {
+      return new ApiError("INVALID_ARGS", msg, true);
+    }
+    if (TASK_FAILED_RE.test(msg)) {
+      return new ApiError("TASK_FAILED", msg || TASK_FAILED_MSG, true);
+    }
+    const detail = msg
+      ? `${msg}（上游 errcode=12）`
+      : "上游返回未映射业务码 errcode=12";
+    return new ApiError("API_ERROR", detail, true);
+  }
+
+  // 搜索 uuid 路径结果解析失败
+  if (errcode === 13) {
+    const detail = msg
+      ? `${msg}（上游 errcode=13）`
+      : "上游结果解析失败（errcode=13）";
+    return new ApiError("API_ERROR", detail, true);
+  }
+
+  // 裸 14：可能是包月条数，也可能是作品/评论结果解析失败。无包月文案不得标 PLAN_LIMIT
+  if (errcode === 14) {
+    const detail = msg
+      ? `${msg}（上游 errcode=14）`
+      : "上游返回 errcode=14，且无包月套餐超限文案";
+    return new ApiError("API_ERROR", detail, true);
   }
 
   const detail = msg

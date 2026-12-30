@@ -5,6 +5,7 @@ const utils = require("../utils/utils");
 const validator = require("../validate/url");
 const { assertIntegerRange } = require("../validate/keyword");
 const { buildHelp } = require("../utils/args");
+const { commonTaskFlags } = require("../utils/cliFlags");
 const { runCommand, CliFail } = require("../utils/runCommand");
 
 const SCHEMA = {
@@ -13,8 +14,7 @@ const SCHEMA = {
       alias: "-u",
       key: "url",
       type: "string",
-      required: true,
-      desc: "TikTok 视频链接或数字 aweme_id",
+      desc: "TikTok 视频链接或数字 aweme_id（与 --id 二选一）",
     },
     "--limit": {
       alias: "-l",
@@ -24,18 +24,7 @@ const SCHEMA = {
       transform: (v) => Number(v),
       desc: "评论数量, 1-10000",
     },
-    "--save": {
-      key: "save",
-      type: "boolean",
-      default: false,
-      desc: "将完整结果写入本地日志（也可设 GUAIKEI_ENABLE_LOG=1）",
-    },
-    "--dry-run": {
-      key: "dry_run",
-      type: "boolean",
-      default: false,
-      desc: "只校验参数并打印 request，不创建任务",
-    },
+    ...commonTaskFlags(),
   },
   positionalKey: "url",
 };
@@ -49,13 +38,15 @@ function printHelp() {
         'node scripts/tiktok/comment-cli.js --url "https://www.tiktok.com/@username/video/1234567890123456789" --limit 40',
         "node scripts/tiktok/comment-cli.js --url 1234567890123456789 --limit 40",
         `node scripts/tiktok/comment-cli.js --json-args "{\"url\":\"https://www.tiktok.com/@user/video/123\",\"limit\":40}"`,
+        "node scripts/tiktok/comment-cli.js --id 00000000-0000-4000-8000-000000000000",
       ],
     ) +
       "\n\n注意:\n" +
       "  - 这是视频链接或纯数字 aweme_id，不是博主主页，也不是 MS4w 开头的 sec_uid\n" +
       "  - vm、vt、/t/ 短链和 /photo/ 图文链接不能用，请换成标准视频链接或数字 id\n" +
       "  - 数量若不在允许范围内，命令会直接失败，不会改成默认值后继续请求\n" +
-      "  - 数量 1-10000；包月 Token 实际最多 40，超限返回 PLAN_LIMIT\n",
+      "  - 数量 1-10000；包月 Token 实际最多 40，超限返回 PLAN_LIMIT\n" +
+      "  - 超时后续查只用 --id <任务uuid>，不要再带链接\n",
   );
 }
 
@@ -64,8 +55,14 @@ runCommand({
   schema: SCHEMA,
   printHelp,
   failLabel: "获取评论失败",
+  createOk: "获取评论任务创建成功, 正在查询中...",
   prepare(parsed) {
     let { url, limit } = parsed;
+    if (url === undefined || String(url).trim() === "") {
+      throw new CliFail("INVALID_ARGS", "缺少必填参数: --url (-u)", 2, {
+        command: "comment",
+      });
+    }
     const urlRaw = url;
 
     utils.printInfo(`原始链接: ${urlRaw}`);
@@ -100,11 +97,12 @@ runCommand({
       ctx: { url, limit },
     };
   },
-  async execute(token, prepared) {
+  create(token, prepared) {
     const { url, limit } = prepared.ctx;
-    const taskId = await comment.createCommentTask(token, url, limit);
-    utils.printSuccess("获取评论任务创建成功, 正在查询中...");
-    return comment.getCommentTask(token, url, limit, taskId);
+    return comment.createCommentTask(token, url, limit);
+  },
+  getById(token, id) {
+    return comment.getCommentTask(token, id);
   },
   isEmpty(results) {
     return !Array.isArray(results) || results.length === 0;
@@ -112,6 +110,9 @@ runCommand({
   emptyMessage: "没有找到评论",
   successMessage: "获取评论任务完成",
   logFilename(prepared, startTime) {
+    if (prepared.ctx && prepared.ctx.resume) {
+      return `${startTime}_${prepared.request.id}_comment.json`;
+    }
     return `${startTime}_${validator.url2Name(prepared.ctx.url)}_comment.json`;
   },
   stderrMessage(_prepared, _results, envelope) {

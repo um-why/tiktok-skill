@@ -2,7 +2,7 @@ const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
 const { spawnSync } = require("node:child_process");
 const path = require("node:path");
-const { CliFail, AUTH_MESSAGE } = require("../scripts/utils/runCommand");
+const { CliFail, AUTH_MESSAGE, withResumeHint } = require("../scripts/utils/runCommand");
 
 const root = path.join(__dirname, "..");
 const profileUrl = "https://www.tiktok.com/@username";
@@ -41,6 +41,39 @@ describe("runCommand helpers", () => {
       "GUAIKEI_API_TOKEN 未配置或格式无效。须为 16-256 位字母、数字、下划线或连字符",
     );
     assert.equal(/guaikei\.com/i.test(AUTH_MESSAGE), false);
+  });
+
+  it("adds --id hint for TIMEOUT and NETWORK_ERROR when id exists", () => {
+    const id = "123e4567-e89b-42d3-a456-426614174000";
+    const req = { id };
+    assert.match(
+      withResumeHint({ code: "TIMEOUT", message: "任务仍在处理中, 请稍后重试" }, req),
+      new RegExp(`--id ${id}`),
+    );
+    assert.match(
+      withResumeHint(
+        { code: "NETWORK_ERROR", message: "请求超时或连接被重置" },
+        req,
+      ),
+      new RegExp(`--id ${id}`),
+    );
+  });
+
+  it("does not add --id hint without id or for other codes", () => {
+    assert.equal(
+      withResumeHint(
+        { code: "NETWORK_ERROR", message: "请求超时或连接被重置" },
+        {},
+      ),
+      "请求超时或连接被重置",
+    );
+    assert.equal(
+      withResumeHint(
+        { code: "TASK_FAILED", message: "获取失败" },
+        { id: "123e4567-e89b-42d3-a456-426614174000" },
+      ),
+      "获取失败",
+    );
   });
 });
 

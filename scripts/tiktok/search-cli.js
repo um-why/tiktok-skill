@@ -5,6 +5,7 @@ const utils = require("../utils/utils");
 const validator = require("../validate/keyword");
 const { normalizeSearchRegion } = require("../validate/region");
 const { buildHelp } = require("../utils/args");
+const { commonTaskFlags } = require("../utils/cliFlags");
 const { runCommand, CliFail } = require("../utils/runCommand");
 
 const SCHEMA = {
@@ -13,8 +14,7 @@ const SCHEMA = {
       alias: "-k",
       key: "keyword",
       type: "string",
-      required: true,
-      desc: "搜索关键词",
+      desc: "搜索关键词（与 --id 二选一）",
     },
     "--sort": {
       alias: "-s",
@@ -47,18 +47,7 @@ const SCHEMA = {
       transform: (v) => Number(v),
       desc: "搜索数量, 1-10000",
     },
-    "--save": {
-      key: "save",
-      type: "boolean",
-      default: false,
-      desc: "将完整结果写入本地日志（也可设 GUAIKEI_ENABLE_LOG=1）",
-    },
-    "--dry-run": {
-      key: "dry_run",
-      type: "boolean",
-      default: false,
-      desc: "只校验参数并打印 request，不创建任务",
-    },
+    ...commonTaskFlags(),
   },
   positionalKey: "keyword",
 };
@@ -69,6 +58,7 @@ function printHelp() {
       "node scripts/tiktok/search-cli.js -k AI",
       'node scripts/tiktok/search-cli.js --keyword "AI model" --sort 1 --time 7 --region JP --limit 20',
       `node scripts/tiktok/search-cli.js --json-args "{\"keyword\":\"AI tutorial\",\"sort\":1,\"region\":\"GB\",\"limit\":20}"`,
+      "node scripts/tiktok/search-cli.js --id 00000000-0000-4000-8000-000000000000",
     ]) +
       "\n\n注意:\n" +
       "  - 关键词 1-100 个字符，不能是链接，不含 < > \" '\n" +
@@ -77,8 +67,9 @@ function printHelp() {
       "  - --region 为 ISO 3166-1 alpha-2（如 US/GB/JP）；省略或空=不传，默认按美国区检索；UK 会规范成 GB；非法码直接失败\n" +
       "  - 排序、时间、地区和数量若不在允许范围内，命令会直接失败，不会改成默认值后继续搜索\n" +
       "  - 短参数大小写都可以，例如 -k 和 -K\n" +
-      "  - 关键词以 - 开头时写成 --keyword=-AI，或在 -- 后面写位置参数\n" +
-      "  - 数量 1-10000；包月 Token 实际最多 30，超限返回 PLAN_LIMIT\n",
+      "  - 关键词以 - 开头时写成 --keyword=-AI，或先写选项再写 -- -AI；-- 之后不能再写选项\n" +
+      "  - 数量 1-10000；包月 Token 实际最多 30，超限返回 PLAN_LIMIT\n" +
+      "  - 超时后续查只用 --id <任务uuid>，不要再带关键词\n",
   );
 }
 
@@ -87,8 +78,14 @@ runCommand({
   schema: SCHEMA,
   printHelp,
   failLabel: "搜索失败",
+  createOk: "搜索任务创建成功, 正在搜索中...",
   prepare(parsed) {
     let { keyword, sort, time, limit, region } = parsed;
+    if (keyword === undefined || String(keyword).trim() === "") {
+      throw new CliFail("INVALID_ARGS", "缺少必填参数: --keyword (-k)", 2, {
+        command: "search",
+      });
+    }
     const keywordRaw = keyword;
 
     utils.printInfo(`原始关键词: ${keywordRaw}`);
@@ -139,26 +136,12 @@ runCommand({
       ctx: { keyword, sort, time, limit, region },
     };
   },
-  async execute(token, prepared) {
+  create(token, prepared) {
     const { keyword, sort, time, limit, region } = prepared.ctx;
-    const taskId = await search.createSearchTask(
-      token,
-      keyword,
-      sort,
-      time,
-      limit,
-      region,
-    );
-    utils.printSuccess("搜索任务创建成功, 正在搜索中...");
-    return search.getSearchTask(
-      token,
-      keyword,
-      sort,
-      time,
-      limit,
-      taskId,
-      region,
-    );
+    return search.createSearchTask(token, keyword, sort, time, limit, region);
+  },
+  getById(token, id) {
+    return search.getSearchTask(token, id);
   },
   isEmpty(results) {
     return !Array.isArray(results) || results.length === 0;
@@ -166,6 +149,9 @@ runCommand({
   emptyMessage: "没有找到匹配的视频",
   successMessage: "搜索任务完成",
   logFilename(prepared, startTime) {
+    if (prepared.ctx && prepared.ctx.resume) {
+      return `${startTime}_${prepared.request.id}_search.json`;
+    }
     const { keyword, sort, time, limit, region } = prepared.ctx;
     const regionPart = region ? `_${region}` : "";
     return `${startTime}_${keyword}_${sort}_${time}${regionPart}_${limit}_search.json`;

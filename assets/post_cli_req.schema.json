@@ -2,14 +2,24 @@
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",
     "title": "TikTok 博主作品 - 命令行入参",
-    "description": "url 会先规范成主页链接或 sec_uid。视频链接会直接失败。",
-    "required": ["url"],
+    "description": "业务参数与 id 二选一。url 会先规范成主页链接或 sec_uid。视频链接会直接失败。",
     "properties": {
         "url": {
             "type": "string",
-            "description": "https://www.tiktok.com/@用户名 、@用户名，或整段 MS4w 开头的 sec_uid。最长 255",
+            "description": "https://www.tiktok.com/@用户名 、@用户名，或整段 MS4w 开头的 sec_uid。最长 255。首次调用必填；仅传 id 续查时可省略",
             "minLength": 1,
             "maxLength": 255
+        },
+        "id": {
+            "type": "string",
+            "description": "续查已创建任务的 36 位 uuid。与 url 等业务参数互斥"
+        },
+        "max_wait": {
+            "type": "integer",
+            "description": "本次命令最长等待秒数。到时仍未完成则返回 TIMEOUT 与任务 id",
+            "minimum": 10,
+            "maximum": 900,
+            "default": 120
         },
         "sort": {
             "type": "integer",
@@ -19,11 +29,23 @@
         },
         "limit": {
             "type": "integer",
-            "description": "获取数量。技能硬上限 10000（按量）。包月 Token 超过 30 返回 PLAN_LIMIT（后端 errcode 14）",
+            "description": "获取数量。技能硬上限 10000（按量）。包月 Token 超过 30 返回 PLAN_LIMIT（后端 errcode 14，须有包月文案）",
             "minimum": 1,
             "maximum": 10000,
             "default": 10
         }
     },
-    "additionalProperties": false
+    "additionalProperties": false,
+    "oneOf": [
+        {
+            "required": [
+                "url"
+            ]
+        },
+        {
+            "required": [
+                "id"
+            ]
+        }
+    ]
 }
